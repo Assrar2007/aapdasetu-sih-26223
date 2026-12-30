@@ -47,7 +47,11 @@ export type PageId =
   | 'sync'
   | 'recovery'
   | 'history'
-  | 'settings';
+  | 'settings'
+  | 'playbooks'
+  | 'drills'
+  | 'sensor_health'
+  | 'resources';
 
 /**
  * Versioned JSON message contract for a future ESP32 local sensor node.
@@ -110,6 +114,8 @@ export interface IncidentRecord {
   status: IncidentStatus;
   source: DataSource;
   proposedRiskAtCreation: ProposedRiskState;
+  /** Which threshold configuration produced this incident (absent on records saved before v2). */
+  thresholdVersion?: string;
   triggerReason: string;
   triggerInputs: {
     waterLevelCm: number | null;
@@ -129,6 +135,7 @@ export interface IncidentRecord {
   acknowledgedAt: string | null;
   acknowledgedBy: string;
   followUpAction: string;
+  closureReason?: string;
   timeline: TimelineEntry[];
 }
 
@@ -208,9 +215,22 @@ export interface PreparednessPlan {
   checklist: ChecklistItem[];
 }
 
+export type TaskPriority = 'low' | 'medium' | 'high' | 'critical';
+export type TaskType = 'response' | 'recovery' | 'logistics' | 'maintenance';
+
+export interface TaskChange {
+  id: string;
+  timestamp: string;
+  actor: string;
+  summary: string;
+}
+
 export interface RecoveryTask {
   id: string;
   category: RecoveryCategory;
+  taskType: TaskType;
+  priority: TaskPriority;
+  history: TaskChange[];
   title: string;
   zone: string;
   assigneeLabel: string;
@@ -222,7 +242,13 @@ export interface RecoveryTask {
 
 export interface SyncQueueItem {
   id: string;
-  entityType: 'community_report' | 'preparedness_plan' | 'incident_update' | 'recovery_task';
+  entityType:
+    | 'community_report'
+    | 'preparedness_plan'
+    | 'incident_update'
+    | 'recovery_task'
+    | 'resource_record'
+    | 'playbook_update';
   entityId: string;
   label: string;
   createdAt: string;
@@ -233,6 +259,7 @@ export interface SyncQueueItem {
   hasConflict: boolean;
   conflictSummary: string | null;
   resolution: ConflictStrategy | null;
+  history?: Array<{ timestamp: string; summary: string }>;
 }
 
 export interface AppSettings {
@@ -242,8 +269,114 @@ export interface AppSettings {
   simulateOffline: boolean;
 }
 
+export type PlaybookStepStatus = 'not_started' | 'in_progress' | 'done' | 'skipped';
+export type PlaybookScenario = 'rising_water' | 'heavy_rainfall' | 'sensor_failure' | 'comm_loss' | 'recovery';
+
+export interface PlaybookStep {
+  id: string;
+  order: number;
+  action: string;
+  roleLabel: string;
+  status: PlaybookStepStatus;
+  notes: string;
+  updatedAt: string | null;
+}
+
+export interface Playbook {
+  id: string;
+  scenario: PlaybookScenario;
+  title: string;
+  description: string;
+  steps: PlaybookStep[];
+  updatedAt: string;
+}
+
+export type DrillStatus = 'draft' | 'running' | 'paused' | 'completed';
+
+export interface DrillInject {
+  id: string;
+  order: number;
+  label: string;
+  released: boolean;
+  releasedAt: string | null;
+}
+
+export interface DrillLogEntry {
+  id: string;
+  timestamp: string;
+  kind: 'state' | 'inject' | 'operator_action';
+  summary: string;
+}
+
+export interface DrillRecord {
+  id: string;
+  /** Always true: drill data is exercise/simulation data, never a real incident. */
+  isExercise: true;
+  title: string;
+  scenarioId: SimulatorScenarioId;
+  zoneLabel: string;
+  participantRoles: string[];
+  objectives: string[];
+  injects: DrillInject[];
+  status: DrillStatus;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  log: DrillLogEntry[];
+  review: {
+    workedWell: string;
+    needsImprovement: string;
+    followUps: Array<{ id: string; text: string; done: boolean }>;
+  };
+}
+
+export interface ResourceRecord {
+  id: string;
+  category: string;
+  label: string;
+  quantity: number;
+  unitLabel: string;
+  zone: string;
+  availabilityNote: string;
+  updatedAt: string;
+}
+
+export interface MaintenanceEntry {
+  id: string;
+  timestamp: string;
+  operator: string;
+  checkType: 'visual_inspection' | 'battery_check' | 'cleaning' | 'bench_test' | 'other';
+  nodeId: string;
+  notes: string;
+}
+
+export type CalibrationState = 'not_physically_verified' | 'verified_on_bench' | 'failed' | 'not_applicable';
+
+export interface CalibrationItem {
+  id: string;
+  label: string;
+  state: CalibrationState;
+  evidenceNote: string;
+  updatedAt: string | null;
+}
+
+export interface PlanRevision {
+  id: string;
+  planId: string;
+  version: number;
+  savedAt: string;
+  savedBy: string;
+  snapshot: PreparednessPlan;
+}
+
 export interface AppDataState {
-  schemaVersion: 1;
+  schemaVersion: 2;
+  playbooks: Playbook[];
+  drills: DrillRecord[];
+  resources: ResourceRecord[];
+  maintenanceLog: MaintenanceEntry[];
+  calibrationChecklist: CalibrationItem[];
+  planRevisions: PlanRevision[];
   activePlanId: string;
   plans: PreparednessPlan[];
   incidents: IncidentRecord[];

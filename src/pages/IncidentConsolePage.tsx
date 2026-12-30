@@ -8,7 +8,7 @@ import {
   SourceBadge,
 } from '../components/StatusBadge';
 import { EmptyState } from '../components/EmptyState';
-import { ALLOWED_INCIDENT_TRANSITIONS } from '../core/incidentWorkflow';
+import { ALLOWED_INCIDENT_TRANSITIONS, INCIDENT_LIFECYCLE } from '../core/incidentWorkflow';
 import { formatDateTime, formatRainfall, formatWaterLevel } from '../core/units';
 import { REPORT_TYPE_LABELS } from '../core/constants';
 
@@ -17,7 +17,7 @@ export const IncidentConsolePage: React.FC = () => {
     data,
     activePlan,
     selectedIncidentId,
-    setSelectedIncidentId,
+    setActivePage,
     evaluatedTelemetry,
     createIncidentNow,
     changeIncidentStatus,
@@ -119,7 +119,7 @@ export const IncidentConsolePage: React.FC = () => {
             className="btn btn-primary"
             onClick={() => {
               const inc = createIncidentNow(activePlan.zones[0]?.name);
-              setSelectedIncidentId(inc.id);
+              setActivePage('incidents', inc.id);
             }}
           >
             <Plus size={16} aria-hidden="true" />
@@ -169,7 +169,7 @@ export const IncidentConsolePage: React.FC = () => {
                       borderColor:
                         selectedIncident?.id === inc.id ? 'var(--color-accent)' : undefined,
                     }}
-                    onClick={() => setSelectedIncidentId(inc.id)}
+                    onClick={() => setActivePage('incidents', inc.id)}
                   >
                     <div className="row-between">
                       <strong>{inc.title}</strong>
@@ -221,11 +221,51 @@ export const IncidentConsolePage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Lifecycle stepper — makes the human-review path explicit */}
+              <ol className="row" aria-label="Human review lifecycle" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 'var(--space-2)' }}>
+                {INCIDENT_LIFECYCLE.map((stage, idx) => {
+                  const order = ['unreviewed', 'under_review', 'confirmed', 'resolved'];
+                  const cur = selectedIncident.status === 'rejected' ? 3 : order.indexOf(selectedIncident.status);
+                  const state = idx < cur ? 'done' : idx === cur ? 'current' : 'todo';
+                  return (
+                    <li key={stage.status} title={stage.help} aria-current={state === 'current' ? 'step' : undefined}
+                      className={`badge ${state === 'current' ? 'badge-warn' : state === 'done' ? 'badge-ok' : 'badge-neutral'}`}>
+                      {idx + 1}. {stage.status === 'resolved' && selectedIncident.status === 'rejected' ? 'Rejected' : stage.label}
+                    </li>
+                  );
+                })}
+              </ol>
+              <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                {INCIDENT_LIFECYCLE.find((l) => l.status === selectedIncident.status)?.help ??
+                  'Closed with a recorded reason.'}{' '}
+                A sensor threshold crossing is a prompt for review, never a confirmed disaster.
+              </p>
+
+              <dl className="kv">
+                <dt>Created</dt><dd>{formatDateTime(selectedIncident.createdAt)}</dd>
+                <dt>Last updated</dt><dd>{formatDateTime(selectedIncident.updatedAt)}</dd>
+                <dt>Threshold config</dt><dd className="mono" style={{ fontSize: 'var(--text-xs)' }}>{selectedIncident.thresholdVersion ?? 'not recorded (pre-v2 record)'}</dd>
+                <dt>Operator actions</dt><dd>{selectedIncident.timeline.filter((t) => t.source === 'operator_entry').length}</dd>
+                {selectedIncident.closureReason && (<><dt>Closure reason</dt><dd>{selectedIncident.closureReason}</dd></>)}
+                <dt>Related reports</dt>
+                <dd>
+                  {selectedIncident.linkedReportIds.length === 0 ? 'None linked' : (
+                    <ul style={{ margin: 0, paddingLeft: '1rem' }}>
+                      {selectedIncident.linkedReportIds.map((rid) => {
+                        const r = data.reports.find((x) => x.id === rid);
+                        return <li key={rid}>{r ? `${REPORT_TYPE_LABELS[r.reportType]} · ${r.status.replace('_', ' ')} · ${formatDateTime(r.createdAt)}` : `${rid} (deleted)`}</li>;
+                      })}
+                    </ul>
+                  )}
+                </dd>
+              </dl>
+
               {/* Human review workflow controls */}
               <div className="stack-sm">
                 <h3 style={{ fontSize: 'var(--text-base)' }}>Human Review Actions</h3>
                 <div className="field">
-                  <label htmlFor="review-note">Operator review note</label>
+                  <label htmlFor="review-note">Operator review note / reason</label>
+                  <span className="field-hint">A reason is required to reject or resolve.</span>
                   <textarea
                     id="review-note"
                     className="textarea"

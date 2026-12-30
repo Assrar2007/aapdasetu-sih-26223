@@ -18,6 +18,9 @@ import {
 } from '../components/StatusBadge';
 import { TelemetryChart } from '../components/TelemetryChart';
 import { EmptyState } from '../components/EmptyState';
+import { computeDashboard } from '../core/dashboard';
+import { ProgressBar } from '../components/Breadcrumbs';
+import type { PageId } from '../types/domain';
 import { formatDateTime, formatRainfall, formatRelativeAge, formatWaterLevel } from '../core/units';
 
 export const DashboardPage: React.FC = () => {
@@ -28,7 +31,6 @@ export const DashboardPage: React.FC = () => {
     latestPacket,
     evaluatedTelemetry,
     setActivePage,
-    setSelectedIncidentId,
     simRunning,
     startSimulator,
     pauseSimulator,
@@ -36,6 +38,8 @@ export const DashboardPage: React.FC = () => {
   } = useApp();
 
   const unit = data.settings.unitPreference;
+  const summary = computeDashboard(data, activePlan);
+  const eventTarget: Record<string, PageId> = { incident: 'incidents', report: 'reporting', task: 'resources', drill: 'drills' };
   const openIncidents = data.incidents.filter(
     (i) => i.status === 'unreviewed' || i.status === 'under_review' || i.status === 'confirmed'
   );
@@ -57,7 +61,7 @@ export const DashboardPage: React.FC = () => {
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Community Dashboard</h1>
+          <h1 className="page-title">Overview</h1>
           <p className="page-subtitle">
             Local flood preparedness, telemetry status, and human-reviewed incident workflow for{' '}
             <strong>{activePlan.localityLabel}</strong>.
@@ -94,8 +98,7 @@ export const DashboardPage: React.FC = () => {
             type="button"
             className="btn btn-sm btn-danger"
             onClick={() => {
-              setSelectedIncidentId(confirmedIncidents[0].id);
-              setActivePage('incidents');
+              setActivePage('incidents', confirmedIncidents[0].id);
             }}
           >
             Inspect
@@ -183,6 +186,82 @@ export const DashboardPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Operations summary — every figure below is derived from saved local records */}
+      <div className="grid grid-4">
+        <button type="button" className="card card-compact" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setActivePage('incidents')}>
+          <div className="metric-label">Review queue</div>
+          <div className="metric-value">{summary.reviewQueue.unreviewedIncidents + summary.reviewQueue.underReview + summary.reviewQueue.unreviewedReports}</div>
+          <div className="metric-meta">
+            {summary.reviewQueue.unreviewedIncidents} unreviewed · {summary.reviewQueue.underReview} under review incidents · {summary.reviewQueue.unreviewedReports} unverified reports
+          </div>
+        </button>
+        <button type="button" className="card card-compact" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setActivePage('sync')}>
+          <div className="metric-label">Offline queue (local)</div>
+          <div className="metric-value">{summary.pendingOffline.pending + summary.pendingOffline.failed + summary.pendingOffline.conflicts}</div>
+          <div className="metric-meta">
+            {summary.pendingOffline.pending} pending · {summary.pendingOffline.failed} failed · {summary.pendingOffline.conflicts} conflicts — nothing transmitted
+          </div>
+        </button>
+        <button type="button" className="card card-compact" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setActivePage('preparedness')}>
+          <div className="metric-label">Plan completeness</div>
+          <div className="metric-value">{summary.plan.completenessPercent}%</div>
+          <ProgressBar percent={summary.plan.completenessPercent} label="Plan completeness" />
+          <div className="metric-meta">
+            {summary.plan.revisions} saved revision{summary.plan.revisions === 1 ? '' : 's'}
+            {summary.plan.missing.length > 0 && ` · Missing: ${summary.plan.missing[0]}`}
+          </div>
+        </button>
+        <button type="button" className="card card-compact" style={{ textAlign: 'left', cursor: 'pointer' }} onClick={() => setActivePage('resources')}>
+          <div className="metric-label">Open tasks</div>
+          <div className="metric-value">{summary.tasks.open + summary.tasks.inProgress}</div>
+          <div className="metric-meta">
+            {summary.tasks.open} open · {summary.tasks.inProgress} in progress · {summary.tasks.highPriorityOpen} high/critical
+          </div>
+        </button>
+      </div>
+
+      <div className="grid grid-2">
+        <div className="card stack-sm">
+          <h2 className="card-title">Recent events</h2>
+          {summary.recentEvents.length === 0 ? (
+            <EmptyState title="No saved activity yet" description="Incidents, reports, tasks, and drills appear here once recorded." />
+          ) : (
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0 }} className="stack-sm">
+              {summary.recentEvents.map((ev) => (
+                <li key={ev.id}>
+                  <button type="button" className="btn btn-ghost btn-sm" style={{ width: '100%', justifyContent: 'space-between', textAlign: 'left' }} onClick={() => setActivePage(eventTarget[ev.kind], ev.refId)}>
+                    <span>{ev.kind === 'drill' ? <StatusBadge tone="sim">EXERCISE</StatusBadge> : null} {ev.label}</span>
+                    <span className="mono" style={{ fontSize: 'var(--text-xs)' }}>{formatDateTime(ev.timestamp)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="card stack-sm">
+          <h2 className="card-title">Playbooks &amp; drills</h2>
+          {summary.playbooksInProgress.length === 0 ? (
+            <p className="card-subtitle">No playbook is partially complete.</p>
+          ) : (
+            summary.playbooksInProgress.map((pb) => (
+              <button key={pb.id} type="button" className="btn btn-ghost btn-sm" style={{ width: '100%', justifyContent: 'space-between' }} onClick={() => setActivePage('playbooks', pb.id)}>
+                <span>{pb.title}</span><span className="mono">{pb.percent}%</span>
+              </button>
+            ))
+          )}
+          <div className="row-between" style={{ fontSize: 'var(--text-sm)' }}>
+            <span>Active exercise drills</span>
+            <button type="button" className="btn btn-sm" onClick={() => setActivePage('drills')}>{summary.activeDrills} active</button>
+          </div>
+          <div className="row-between" style={{ fontSize: 'var(--text-sm)' }}>
+            <span>Sensor node health</span>
+            <button type="button" className="btn btn-sm" onClick={() => setActivePage('sensor_health')}>
+              <SensorHealthBadge health={evaluatedTelemetry.health} />
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Main split */}
       <div className="grid grid-sidebar-split">
         <div className="card">
@@ -261,8 +340,7 @@ export const DashboardPage: React.FC = () => {
                     className="card card-compact"
                     style={{ textAlign: 'left', cursor: 'pointer', width: '100%' }}
                     onClick={() => {
-                      setSelectedIncidentId(inc.id);
-                      setActivePage('incidents');
+                      setActivePage('incidents', inc.id);
                     }}
                   >
                     <div className="row-between">

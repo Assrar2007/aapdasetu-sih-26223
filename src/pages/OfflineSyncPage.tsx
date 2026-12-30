@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { AlertTriangle, RefreshCw, WifiOff } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { StatusBadge, SyncStatusBadge } from '../components/StatusBadge';
@@ -13,7 +13,11 @@ export const OfflineSyncPage: React.FC = () => {
     updateSettings,
     triggerSimulatedSync,
     resolveConflictItem,
+    retrySyncItem,
+    discardSyncedItems,
   } = useApp();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const conflictCount = data.syncQueue.filter((q) => q.hasConflict).length;
 
   const pendingCount = data.syncQueue.filter((q) => q.status === 'pending').length;
   const failedCount = data.syncQueue.filter((q) => q.status === 'failed').length;
@@ -58,6 +62,7 @@ export const OfflineSyncPage: React.FC = () => {
         <div className="card card-compact">
           <div className="metric-label">Failed / Conflict</div>
           <div className="metric-value">{failedCount}</div>
+          <div className="metric-meta">{conflictCount} need a deliberate conflict decision</div>
         </div>
         <div className="card card-compact">
           <div className="metric-label">Synced (Simulated)</div>
@@ -99,6 +104,14 @@ export const OfflineSyncPage: React.FC = () => {
             >
               Simulate failure
             </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={syncedCount === 0}
+              onClick={discardSyncedItems}
+            >
+              Clear simulated-synced log
+            </button>
           </div>
         </div>
 
@@ -122,14 +135,15 @@ export const OfflineSyncPage: React.FC = () => {
               </thead>
               <tbody>
                 {data.syncQueue.map((item) => (
-                  <tr key={item.id}>
+                  <React.Fragment key={item.id}>
+                  <tr>
                     <td>
                       <strong>{item.label}</strong>
                       <div className="mono" style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
                         {item.entityId}
                       </div>
                     </td>
-                    <td>{item.entityType.replace('_', ' ')}</td>
+                    <td>{item.entityType.replace(/_/g, ' ')}</td>
                     <td><SyncStatusBadge status={item.status} /></td>
                     <td className="mono">{item.attempts}</td>
                     <td style={{ fontSize: 'var(--text-xs)' }}>{formatDateTime(item.updatedAt)}</td>
@@ -164,12 +178,47 @@ export const OfflineSyncPage: React.FC = () => {
                           </div>
                         </div>
                       ) : (
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
-                          {item.lastError ?? (item.resolution ? `Resolved: ${item.resolution}` : '—')}
-                        </span>
+                        <div className="stack-sm">
+                          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+                            {item.lastError ?? (item.resolution ? `Resolved: ${item.resolution.replace(/_/g, ' ')}` : '—')}
+                          </span>
+                          {(item.status === 'failed' || item.resolution === 'manual_review') && item.status !== 'pending' && (
+                            <button type="button" className="btn btn-sm" onClick={() => retrySyncItem(item.id)}>Retry</button>
+                          )}
+                        </div>
                       )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        aria-expanded={openId === item.id}
+                        onClick={() => setOpenId(openId === item.id ? null : item.id)}
+                      >
+                        {openId === item.id ? 'Hide details' : 'Details'}
+                      </button>
                     </td>
                   </tr>
+                  {openId === item.id && (
+                    <tr>
+                      <td colSpan={6}>
+                        <dl className="kv">
+                          <dt>Queue ID</dt><dd className="mono">{item.id}</dd>
+                          <dt>Record</dt><dd className="mono">{item.entityType} / {item.entityId}</dd>
+                          <dt>Created</dt><dd>{formatDateTime(item.createdAt)}</dd>
+                          <dt>Delivery</dt><dd>None. “Synced” is a SIMULATION state; nothing was sent to any server or public alert channel.</dd>
+                        </dl>
+                        <ol className="timeline" aria-label="Item history">
+                          {(item.history ?? []).map((h, i) => (
+                            <li key={i} className="timeline-item">
+                              <div className="timeline-meta">{formatDateTime(h.timestamp)}</div>
+                              <div>{h.summary}</div>
+                            </li>
+                          ))}
+                          {(item.history ?? []).length === 0 && <li className="timeline-item">No history recorded (item saved before v2).</li>}
+                        </ol>
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 ))}
               </tbody>
             </table>

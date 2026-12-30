@@ -2,7 +2,11 @@ import React, { useState } from 'react';
 import {
   Activity,
   Archive,
+  Boxes,
   ClipboardCheck,
+  HeartPulse,
+  ListChecks,
+  Timer,
   Cpu,
   FlaskConical,
   LayoutDashboard,
@@ -18,26 +22,25 @@ import {
 import { useApp } from '../state/AppContext';
 import { SensorHealthBadge, SystemModeBadge } from './StatusBadge';
 import type { PageId } from '../types/domain';
+import { NAV_ENTRIES, NAV_GROUPS } from '../core/navigation';
+import { Breadcrumbs } from './Breadcrumbs';
 
-interface NavItem {
-  id: PageId;
-  label: string;
-  section: string;
-  icon: React.ReactNode;
-}
-
-const NAV_ITEMS: NavItem[] = [
-  { id: 'dashboard', label: 'Dashboard', section: 'Core', icon: <LayoutDashboard size={17} aria-hidden="true" /> },
-  { id: 'preparedness', label: 'Preparedness Plan', section: 'Before Event', icon: <Map size={17} aria-hidden="true" /> },
-  { id: 'incidents', label: 'Incident Console', section: 'During Event', icon: <ShieldAlert size={17} aria-hidden="true" /> },
-  { id: 'reporting', label: 'Community Reports', section: 'During Event', icon: <MessageSquarePlus size={17} aria-hidden="true" /> },
-  { id: 'simulator', label: 'Sensor Simulator', section: 'Prototype Tools', icon: <FlaskConical size={17} aria-hidden="true" /> },
-  { id: 'hardware', label: 'Hardware Lab', section: 'Prototype Tools', icon: <Cpu size={17} aria-hidden="true" /> },
-  { id: 'sync', label: 'Offline & Sync', section: 'Prototype Tools', icon: <RefreshCw size={17} aria-hidden="true" /> },
-  { id: 'recovery', label: 'Recovery & Tasks', section: 'After Event', icon: <ClipboardCheck size={17} aria-hidden="true" /> },
-  { id: 'history', label: 'History & Exports', section: 'Records', icon: <Archive size={17} aria-hidden="true" /> },
-  { id: 'settings', label: 'Settings & Data', section: 'Records', icon: <Settings size={17} aria-hidden="true" /> },
-];
+const NAV_ICONS: Record<PageId, React.ReactNode> = {
+  dashboard: <LayoutDashboard size={17} aria-hidden="true" />,
+  incidents: <ShieldAlert size={17} aria-hidden="true" />,
+  reporting: <MessageSquarePlus size={17} aria-hidden="true" />,
+  preparedness: <Map size={17} aria-hidden="true" />,
+  drills: <Timer size={17} aria-hidden="true" />,
+  playbooks: <ListChecks size={17} aria-hidden="true" />,
+  simulator: <FlaskConical size={17} aria-hidden="true" />,
+  sensor_health: <HeartPulse size={17} aria-hidden="true" />,
+  resources: <Boxes size={17} aria-hidden="true" />,
+  recovery: <ClipboardCheck size={17} aria-hidden="true" />,
+  history: <Archive size={17} aria-hidden="true" />,
+  hardware: <Cpu size={17} aria-hidden="true" />,
+  sync: <RefreshCw size={17} aria-hidden="true" />,
+  settings: <Settings size={17} aria-hidden="true" />,
+};
 
 export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
@@ -59,7 +62,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   const pendingQueue = data.syncQueue.filter((q) => q.status === 'pending' || q.status === 'failed').length;
   const unreviewedReports = data.reports.filter((r) => r.status === 'unreviewed').length;
 
-  const sections = Array.from(new Set(NAV_ITEMS.map((n) => n.section)));
+  const activeDrills = data.drills.filter((d) => d.status === 'running' || d.status === 'paused').length;
 
   const handleNav = (id: PageId) => {
     setActivePage(id);
@@ -88,10 +91,10 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         </div>
 
         <nav className="sidebar-nav">
-          {sections.map((section) => (
-            <div key={section}>
+          {NAV_GROUPS.map((section) => (
+            <div key={section} role="group" aria-label={section}>
               <div className="nav-section-label">{section}</div>
-              {NAV_ITEMS.filter((item) => item.section === section).map((item) => {
+              {NAV_ENTRIES.filter((item) => item.group === section).map((item) => {
                 let badge: React.ReactNode = null;
                 if (item.id === 'incidents' && openIncidents > 0) {
                   badge = <span className="nav-badge danger">{openIncidents}</span>;
@@ -99,6 +102,8 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                   badge = <span className="nav-badge warn">{unreviewedReports}</span>;
                 } else if (item.id === 'sync' && pendingQueue > 0) {
                   badge = <span className="nav-badge">{pendingQueue}</span>;
+                } else if (item.id === 'drills' && activeDrills > 0) {
+                  badge = <span className="nav-badge" title="Active EXERCISE">{activeDrills}</span>;
                 }
                 return (
                   <button
@@ -108,7 +113,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
                     aria-current={activePage === item.id ? 'page' : undefined}
                     onClick={() => handleNav(item.id)}
                   >
-                    {item.icon}
+                    {NAV_ICONS[item.id]}
                     <span>{item.label}</span>
                     {badge}
                   </button>
@@ -195,6 +200,7 @@ export const Layout: React.FC<{ children: React.ReactNode }> = ({ children }) =>
               </button>
             </div>
           )}
+          <Breadcrumbs />
           {children}
         </main>
       </div>

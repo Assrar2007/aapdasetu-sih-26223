@@ -6,8 +6,9 @@ import { StatusBadge } from '../components/StatusBadge';
 import { downloadJsonFile } from '../core/persistence';
 import { validatePlanImport } from '../core/validation';
 import type { PlanLocation, PreparednessPlan } from '../types/domain';
+import { PlanRevisionsPanel } from '../features/plan/PlanRevisionsPanel';
 
-type PrepTab = 'map' | 'locations' | 'contacts' | 'checklist';
+type PrepTab = 'map' | 'locations' | 'contacts' | 'checklist' | 'revisions';
 
 export const PreparednessPage: React.FC = () => {
   const {
@@ -185,7 +186,7 @@ export const PreparednessPage: React.FC = () => {
           </label>
           <button type="button" className="btn" onClick={() => window.print()}>
             <Printer size={16} aria-hidden="true" />
-            Print
+            Print plan
           </button>
         </div>
       </div>
@@ -257,6 +258,9 @@ export const PreparednessPage: React.FC = () => {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'checklist'} className="tab-btn" onClick={() => setTab('checklist')}>
           Checklist ({draft.checklist.filter((c) => c.checked).length}/{draft.checklist.length})
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'revisions'} className="tab-btn" onClick={() => setTab('revisions')}>
+          Completeness &amp; Revisions
         </button>
       </div>
 
@@ -542,6 +546,7 @@ export const PreparednessPage: React.FC = () => {
           ))}
         </div>
       )}
+      {tab === 'revisions' && <PlanRevisionsPanel draft={draft} />}
     </div>
   );
 };

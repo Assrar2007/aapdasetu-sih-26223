@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Download, Printer, Search, Trash2 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
+import { InsightsPanel } from '../features/insights/InsightsPanel';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { EmptyState } from '../components/EmptyState';
 import { IncidentStatusBadge, SourceBadge } from '../components/StatusBadge';
@@ -53,7 +54,7 @@ export const HistoryPage: React.FC = () => {
     <div className="stack">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Incident History &amp; Exports</h1>
+          <h1 className="page-title">History &amp; Insights</h1>
           <p className="page-subtitle">
             Search, filter, inspect full event timelines, and export JSON or printable prototype incident reports.
           </p>
@@ -65,6 +66,8 @@ export const HistoryPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <InsightsPanel />
 
       {/* Filters */}
       <div className="card no-print">

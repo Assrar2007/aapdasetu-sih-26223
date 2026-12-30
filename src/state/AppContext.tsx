@@ -4,8 +4,12 @@ import { addIncidentFollowUp, createIncidentFromTelemetry, transitionIncidentSta
 import { clearAppStateStorage, loadAppState, saveAppState } from '../core/persistence';
 import { evaluateTelemetry, isWebSerialSupported, parseSerialTelemetryLine } from '../core/sensorAdapter';
 import { generateSimulatedPacket, getScenarioFrameCount } from '../core/simulator';
-import { enqueueSyncItem, resolveSyncConflict, runSimulatedSync } from '../core/syncQueue';
+import { enqueueSyncItem, resolveSyncConflict, retrySyncQueueItem, runSimulatedSync } from '../core/syncQueue';
 import { validateThresholds } from '../core/validation';
+import { buildHash, pageTitle, parseHash } from '../core/navigation';
+import { applyTaskPatch, createResource } from '../core/resources';
+import { createRevision } from '../core/planRevisions';
+import { makeId } from '../core/ids';
 import type {
   AppDataState,
   CommunityReport,
@@ -13,8 +17,13 @@ import type {
   EvaluatedTelemetry,
   IncidentRecord,
   IncidentStatus,
+  CalibrationItem,
+  DrillRecord,
+  MaintenanceEntry,
   PageId,
+  Playbook,
   PreparednessPlan,
+  ResourceRecord,
   RecoveryTask,
   SerialConnectionState,
   SimulatorScenarioId,
@@ -39,7 +48,8 @@ interface AppContextValue {
   data: AppDataState;
   activePlan: PreparednessPlan;
   activePage: PageId;
-  setActivePage: (page: PageId) => void;
+  setActivePage: (page: PageId, itemId?: string | null) => void;
+  routeItemId: string | null;
   selectedIncidentId: string | null;
   setSelectedIncidentId: (id: string | null) => void;
   storageWarning: string | null;
@@ -100,7 +110,7 @@ interface AppContextValue {
   ) => void;
   deleteIncident: (incidentId: string) => void;
   deleteReport: (reportId: string) => void;
-  addRecoveryTask: (input: Omit<RecoveryTask, 'id' | 'createdAt' | 'updatedAt'>) => void;
+  addRecoveryTask: (input: Omit<RecoveryTask, 'id' | 'createdAt' | 'updatedAt' | 'history'>) => void;
   updateRecoveryTask: (taskId: string, patch: Partial<RecoveryTask>) => void;
   deleteRecoveryTask: (taskId: string) => void;
   triggerSimulatedSync: (options?: { simulateFailure?: boolean; simulateConflict?: boolean }) => void;
@@ -109,6 +119,15 @@ interface AppContextValue {
   setUnitPreference: (unit: UnitPreference) => void;
   importFullBackup: (next: AppDataState) => void;
   clearAllLocalData: () => void;
+  savePlaybook: (pb: Playbook) => void;
+  saveDrill: (drill: DrillRecord) => void;
+  deleteDrill: (id: string) => void;
+  upsertResource: (input: Omit<ResourceRecord, 'id' | 'updatedAt'> & { id?: string }) => void;
+  deleteResource: (id: string) => void;
+  addMaintenanceEntry: (entry: Omit<MaintenanceEntry, 'id' | 'timestamp' | 'operator'>) => void;
+  updateCalibrationItem: (id: string, patch: Partial<CalibrationItem>) => void;
+  retrySyncItem: (itemId: string) => void;
+  discardSyncedItems: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -117,8 +136,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const initialLoad = useMemo(() => loadAppState(), []);
   const [data, setData] = useState<AppDataState>(initialLoad.state);
   const [storageWarning, setStorageWarning] = useState<string | null>(initialLoad.warning);
-  const [activePage, setActivePage] = useState<PageId>('dashboard');
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null);
+  const initialRoute = useMemo(() => parseHash(typeof window !== 'undefined' ? window.location.hash : ''), []);
+  const [activePage, setActivePageState] = useState<PageId>(initialRoute.page);
+  const [routeItemId, setRouteItemId] = useState<string | null>(initialRoute.itemId);
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(
+    initialRoute.page === 'incidents' ? initialRoute.itemId : null
+  );
+
+  const setActivePage = useCallback((page: PageId, itemId: string | null = null) => {
+    setActivePageState(page);
+    setRouteItemId(itemId);
+    if (page === 'incidents' && itemId) setSelectedIncidentId(itemId);
+    const hash = buildHash(page, itemId);
+    if (window.location.hash !== hash) window.history.pushState(null, '', hash);
+    window.scrollTo?.(0, 0);
+  }, []);
+
+  // Keep page state in sync with browser back/forward and manual hash edits
+  useEffect(() => {
+    const onNav = () => {
+      const r = parseHash(window.location.hash);
+      setActivePageState(r.page);
+      setRouteItemId(r.itemId);
+      if (r.page === 'incidents' && r.itemId) setSelectedIncidentId(r.itemId);
+    };
+    window.addEventListener('popstate', onNav);
+    window.addEventListener('hashchange', onNav);
+    if (!window.location.hash) window.history.replaceState(null, '', buildHash(initialRoute.page));
+    return () => {
+      window.removeEventListener('popstate', onNav);
+      window.removeEventListener('hashchange', onNav);
+    };
+  }, [initialRoute.page]);
+
+  useEffect(() => {
+    document.title = pageTitle(activePage);
+  }, [activePage]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [isBrowserOffline, setIsBrowserOffline] = useState<boolean>(
@@ -413,13 +466,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setData((prev) => ({
         ...prev,
         plans: prev.plans.map((p) => (p.id === stamped.id ? stamped : p)),
+        planRevisions: [createRevision(stamped, prev.planRevisions, prev.settings.operatorLabel), ...prev.planRevisions].slice(0, 60),
         syncQueue: enqueueSyncItem(prev.syncQueue, {
           entityType: 'preparedness_plan',
           entityId: stamped.id,
           label: `Plan update: ${stamped.name}`,
         }),
       }));
-      notify('Preparedness plan saved locally and queued.');
+      notify('Preparedness plan saved as a new local revision and queued.');
     },
     [notify]
   );
@@ -581,6 +635,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ) => {
       const target = data.incidents.find((i) => i.id === incidentId);
       if (!target) return { ok: false, error: 'Incident not found.' };
+      if ((toStatus === 'resolved' || toStatus === 'rejected') && note.trim().length < 3) {
+        return { ok: false, error: 'A reason is required to resolve or reject an incident.' };
+      }
       const res = transitionIncidentStatus(
         target,
         toStatus,
@@ -593,7 +650,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setData((prev) => ({
         ...prev,
-        incidents: prev.incidents.map((i) => (i.id === incidentId ? res.incident! : i)),
+        incidents: prev.incidents.map((i) =>
+          i.id === incidentId
+            ? {
+                ...res.incident!,
+                closureReason:
+                  toStatus === 'resolved' || toStatus === 'rejected' ? note.trim() : res.incident!.closureReason,
+              }
+            : i
+        ),
         syncQueue: enqueueSyncItem(prev.syncQueue, {
           entityType: 'incident_update',
           entityId: incidentId,
@@ -649,13 +714,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const addRecoveryTask = useCallback(
-    (input: Omit<RecoveryTask, 'id' | 'createdAt' | 'updatedAt'>) => {
+    (input: Omit<RecoveryTask, 'id' | 'createdAt' | 'updatedAt' | 'history'>) => {
       const now = new Date().toISOString();
       const task: RecoveryTask = {
         ...input,
         id: `rec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
         createdAt: now,
         updatedAt: now,
+        history: [{ id: makeId('tc'), timestamp: now, actor: data.settings.operatorLabel, summary: 'Task created' }],
       };
       setData((prev) => ({
         ...prev,
@@ -666,19 +732,124 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           label: `Recovery task: ${task.title}`,
         }),
       }));
-      notify('Recovery task recorded locally.');
+      notify('Task recorded locally and queued.');
+    },
+    [notify, data.settings.operatorLabel]
+  );
+
+  const updateRecoveryTask = useCallback((taskId: string, patch: Partial<RecoveryTask>) => {
+    setData((prev) => {
+      const target = prev.recoveryTasks.find((t) => t.id === taskId);
+      if (!target) return prev;
+      const next = applyTaskPatch(target, patch, prev.settings.operatorLabel);
+      if (next === target) return prev;
+      return {
+        ...prev,
+        recoveryTasks: prev.recoveryTasks.map((t) => (t.id === taskId ? next : t)),
+        syncQueue: enqueueSyncItem(prev.syncQueue, {
+          entityType: 'recovery_task',
+          entityId: taskId,
+          label: `Task update: ${next.title}`,
+        }),
+      };
+    });
+  }, []);
+
+  const savePlaybook = useCallback((pb: Playbook) => {
+    setData((prev) => ({
+      ...prev,
+      playbooks: prev.playbooks.map((p) => (p.id === pb.id ? pb : p)),
+    }));
+  }, []);
+
+  const saveDrill = useCallback((drill: DrillRecord) => {
+    setData((prev) => ({
+      ...prev,
+      drills: prev.drills.some((d) => d.id === drill.id)
+        ? prev.drills.map((d) => (d.id === drill.id ? drill : d))
+        : [drill, ...prev.drills],
+    }));
+  }, []);
+
+  const deleteDrill = useCallback(
+    (id: string) => {
+      setData((prev) => ({ ...prev, drills: prev.drills.filter((d) => d.id !== id) }));
+      notify('Exercise drill record deleted.');
     },
     [notify]
   );
 
-  const updateRecoveryTask = useCallback((taskId: string, patch: Partial<RecoveryTask>) => {
+  const upsertResource = useCallback(
+    (input: Omit<ResourceRecord, 'id' | 'updatedAt'> & { id?: string }) => {
+      setData((prev) => {
+        const now = new Date().toISOString();
+        const existing = input.id ? prev.resources.find((r) => r.id === input.id) : undefined;
+        const record: ResourceRecord = existing
+          ? { ...existing, ...input, id: existing.id, updatedAt: now }
+          : createResource(input, now);
+        return {
+          ...prev,
+          resources: existing
+            ? prev.resources.map((r) => (r.id === record.id ? record : r))
+            : [record, ...prev.resources],
+          syncQueue: enqueueSyncItem(prev.syncQueue, {
+            entityType: 'resource_record',
+            entityId: record.id,
+            label: `Resource ${existing ? 'update' : 'entry'}: ${record.label}`,
+          }),
+        };
+      });
+      notify('Resource record saved locally and queued.');
+    },
+    [notify]
+  );
+
+  const deleteResource = useCallback(
+    (id: string) => {
+      setData((prev) => ({ ...prev, resources: prev.resources.filter((r) => r.id !== id) }));
+      notify('Resource record deleted.');
+    },
+    [notify]
+  );
+
+  const addMaintenanceEntry = useCallback(
+    (entry: Omit<MaintenanceEntry, 'id' | 'timestamp' | 'operator'>) => {
+      setData((prev) => ({
+        ...prev,
+        maintenanceLog: [
+          { ...entry, id: makeId('mnt'), timestamp: new Date().toISOString(), operator: prev.settings.operatorLabel },
+          ...prev.maintenanceLog,
+        ],
+      }));
+      notify('Maintenance check logged.');
+    },
+    [notify]
+  );
+
+  const updateCalibrationItem = useCallback((id: string, patch: Partial<CalibrationItem>) => {
     setData((prev) => ({
       ...prev,
-      recoveryTasks: prev.recoveryTasks.map((t) =>
-        t.id === taskId ? { ...t, ...patch, updatedAt: new Date().toISOString() } : t
+      calibrationChecklist: prev.calibrationChecklist.map((c) =>
+        c.id === id ? { ...c, ...patch, updatedAt: new Date().toISOString() } : c
       ),
     }));
   }, []);
+
+  const retrySyncItem = useCallback(
+    (itemId: string) => {
+      setData((prev) => ({
+        ...prev,
+        syncQueue: retrySyncQueueItem(prev.syncQueue, itemId),
+      }));
+      notify('Item returned to pending for the next simulated sync.');
+    },
+    [notify]
+  );
+
+  const discardSyncedItems = useCallback(() => {
+    setData((prev) => ({ ...prev, syncQueue: prev.syncQueue.filter((q) => q.status !== 'synced_simulated') }));
+    notify('Simulated-synced entries cleared from the outbox log. Source records are untouched.');
+  }, [notify]);
 
   const deleteRecoveryTask = useCallback(
     (taskId: string) => {
@@ -757,6 +928,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     activePlan,
     activePage,
     setActivePage,
+    routeItemId,
     selectedIncidentId,
     setSelectedIncidentId,
     storageWarning,
@@ -802,6 +974,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUnitPreference,
     importFullBackup,
     clearAllLocalData,
+    savePlaybook,
+    saveDrill,
+    deleteDrill,
+    upsertResource,
+    deleteResource,
+    addMaintenanceEntry,
+    updateCalibrationItem,
+    retrySyncItem,
+    discardSyncedItems,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
