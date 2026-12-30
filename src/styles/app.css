@@ -993,3 +993,72 @@ code, pre, .mono {
     color: #000000 !important;
   }
 }
+
+/* ---- v2 additions: breadcrumbs, progress, exercise marking, filters ---- */
+.breadcrumbs {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-3);
+}
+.breadcrumbs button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  font: inherit;
+}
+.progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--color-border, #dde2ea);
+  overflow: hidden;
+}
+.progress > span {
+  display: block;
+  height: 100%;
+  background: var(--color-ok, #2f7d4f);
+}
+.exercise-banner {
+  border: 2px dashed var(--color-sim, #6b4fbb);
+  background: repeating-linear-gradient(45deg, rgba(107, 79, 187, 0.06), rgba(107, 79, 187, 0.06) 10px, transparent 10px, transparent 20px);
+  padding: var(--space-3);
+  border-radius: 8px;
+  font-weight: 600;
+}
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
+.filter-bar .field { min-width: 140px; flex: 1; }
+.step-row {
+  display: grid;
+  grid-template-columns: 2rem 1fr auto;
+  gap: var(--space-3);
+  align-items: start;
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border, #e3e7ee);
+}
+.step-row.done .step-action { text-decoration: line-through; color: var(--color-text-secondary); }
+.step-num {
+  width: 2rem; height: 2rem; border-radius: 50%;
+  display: grid; place-items: center;
+  background: var(--color-surface-muted, #eef1f5); font-weight: 700;
+}
+.diff-added { color: var(--color-ok, #2f7d4f); }
+.diff-removed { color: var(--color-danger, #b3261e); }
+.diff-changed { color: var(--color-warn, #8a5a00); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; font-size: var(--text-sm); }
+.kv dt { color: var(--color-text-secondary); }
+.kv dd { margin: 0; }
+.bar-row { display: grid; grid-template-columns: 10rem 1fr 3rem; gap: 8px; align-items: center; font-size: var(--text-sm); }
+@media (max-width: 640px) {
+  .step-row { grid-template-columns: 2rem 1fr; }
+  .bar-row { grid-template-columns: 7rem 1fr 2.5rem; }
+}

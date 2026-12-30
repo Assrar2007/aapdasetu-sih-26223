@@ -1,4 +1,5 @@
 import { TELEMETRY_SCHEMA_VERSION } from './constants';
+import { migrateAppState } from './migration';
 import type {
   AppDataState,
   CommunityReport,
@@ -186,42 +187,14 @@ export function validatePlanImport(raw: unknown): ValidationResult<PreparednessP
 }
 
 export function validateAppStateImport(raw: unknown): ValidationResult<AppDataState> {
-  const errors: string[] = [];
   if (!isObject(raw)) {
     return { ok: false, errors: ['Backup JSON must be an object.'] };
   }
-  if (raw.schemaVersion !== 1) {
-    errors.push('Unsupported backup schemaVersion. Expected 1.');
+  const migrated = migrateAppState(raw);
+  if (!migrated.ok || !migrated.state) return { ok: false, errors: migrated.errors };
+  const tCheck = validateThresholds(migrated.state.thresholds as Partial<ThresholdConfig>);
+  if (!tCheck.ok) {
+    return { ok: false, errors: tCheck.errors.map((e) => `thresholds: ${e}`) };
   }
-  if (!Array.isArray(raw.plans) || raw.plans.length === 0) {
-    errors.push('Backup must contain at least one preparedness plan.');
-  }
-  if (!Array.isArray(raw.incidents)) {
-    errors.push('Backup must contain an "incidents" array.');
-  }
-  if (!Array.isArray(raw.reports)) {
-    errors.push('Backup must contain a "reports" array.');
-  }
-  if (!Array.isArray(raw.recoveryTasks)) {
-    errors.push('Backup must contain a "recoveryTasks" array.');
-  }
-  if (!Array.isArray(raw.syncQueue)) {
-    errors.push('Backup must contain a "syncQueue" array.');
-  }
-  if (!isObject(raw.thresholds)) {
-    errors.push('Backup must contain a "thresholds" object.');
-  } else {
-    const tCheck = validateThresholds(raw.thresholds as Partial<ThresholdConfig>);
-    if (!tCheck.ok) {
-      errors.push(...tCheck.errors.map((e) => `thresholds: ${e}`));
-    }
-  }
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-  return {
-    ok: true,
-    value: raw as unknown as AppDataState,
-    errors: [],
-  };
+  return { ok: true, value: migrated.state, errors: [] };
 }

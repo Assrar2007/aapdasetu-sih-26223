@@ -1,3 +1,5 @@
+import { createDefaultPlaybooks } from './playbooks';
+import { createDefaultCalibrationChecklist } from './sensorHealth';
 import type {
   AppDataState,
   ChecklistItem,
@@ -198,7 +200,13 @@ export function createStarterPlan(): PreparednessPlan {
 export function createInitialAppState(): AppDataState {
   const starterPlan = createStarterPlan();
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    playbooks: createDefaultPlaybooks(),
+    drills: [],
+    resources: [],
+    maintenanceLog: [],
+    calibrationChecklist: createDefaultCalibrationChecklist(),
+    planRevisions: [],
     activePlanId: starterPlan.id,
     plans: [starterPlan],
     incidents: [],

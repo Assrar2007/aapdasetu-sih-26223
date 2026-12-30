@@ -15,6 +15,17 @@ export const ALLOWED_INCIDENT_TRANSITIONS: Record<IncidentStatus, IncidentStatus
   resolved: ['under_review'],
 };
 
+export function thresholdVersionLabel(t: ThresholdConfig): string {
+  return `${t.isSyntheticDefault ? 'synthetic-default' : 'operator-edited'}@${t.lastUpdatedAt}`;
+}
+
+export const INCIDENT_LIFECYCLE: Array<{ status: IncidentStatus; label: string; help: string }> = [
+  { status: 'unreviewed', label: 'Unreviewed', help: 'Created from a threshold crossing or by an operator. NOT a confirmed event.' },
+  { status: 'under_review', label: 'Under review', help: 'An operator is checking sensor health and corroborating reports.' },
+  { status: 'confirmed', label: 'Confirmed (local)', help: 'Operator explicitly confirmed a local alert state. No external message is sent.' },
+  { status: 'resolved', label: 'Resolved / Rejected', help: 'Closed with a recorded reason.' },
+];
+
 export function canTransitionIncident(from: IncidentStatus, to: IncidentStatus): boolean {
   return ALLOWED_INCIDENT_TRANSITIONS[from].includes(to);
 }
@@ -59,6 +70,7 @@ export function createIncidentFromTelemetry(
     source,
     proposedRiskAtCreation: evaluated.proposedRisk,
     triggerReason,
+    thresholdVersion: thresholdVersionLabel(thresholds),
     triggerInputs: {
       waterLevelCm: evaluated.packet?.waterLevelCm ?? null,
       rainfallMmHr: evaluated.packet?.rainfallMmHr ?? null,

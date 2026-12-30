@@ -18,6 +18,7 @@ export function enqueueSyncItem(
     hasConflict: false,
     conflictSummary: null,
     resolution: null,
+    history: [{ timestamp: now, summary: 'Queued locally' }],
   };
   return [newItem, ...queue];
 }
@@ -25,6 +26,20 @@ export function enqueueSyncItem(
 /**
  * Simulates syncing pending queue items locally (NO real network/cloud delivery).
  */
+function withHistory(item: SyncQueueItem, summary: string, now: string): SyncQueueItem['history'] {
+  return [...(item.history ?? []), { timestamp: now, summary }].slice(-20);
+}
+
+/** Returns a failed (non-conflict) or manual-review item to pending so it is retried on the next simulated sync. */
+export function retrySyncQueueItem(queue: SyncQueueItem[], itemId: string): SyncQueueItem[] {
+  const now = new Date().toISOString();
+  return queue.map((item) =>
+    item.id === itemId && item.status !== 'synced_simulated' && !item.hasConflict
+      ? { ...item, status: 'pending', lastError: null, updatedAt: now, history: withHistory(item, 'Operator requested retry', now) }
+      : item
+  );
+}
+
 export function runSimulatedSync(
   queue: SyncQueueItem[],
   options: { simulateFailure?: boolean; simulateConflict?: boolean } = {}
@@ -39,8 +54,10 @@ export function runSimulatedSync(
         attempts: item.attempts + 1,
         updatedAt: now,
         lastError: 'SIMULATED transport failure — item kept safely in local queue.',
+        history: withHistory(item, 'SIMULATED transport failure', now),
       };
     }
+    if (item.hasConflict) return item; // never auto-resolve a conflict: needs a deliberate operator choice
     if (options.simulateConflict && idx === 0 && !item.resolution) {
       return {
         ...item,
@@ -51,6 +68,7 @@ export function runSimulatedSync(
         conflictSummary:
           'SIMULATED version conflict: local edit timestamp differs from peer snapshot. Choose a resolution strategy.',
         lastError: 'Conflict requires operator resolution.',
+        history: withHistory(item, 'SIMULATED conflict detected', now),
       };
     }
     return {
@@ -60,6 +78,7 @@ export function runSimulatedSync(
       updatedAt: now,
       lastError: null,
       hasConflict: false,
+      history: withHistory(item, 'Marked synced (SIMULATION — nothing transmitted)', now),
     };
   });
 }
@@ -79,6 +98,8 @@ export function resolveSyncConflict(
         status: 'pending',
         updatedAt: now,
         lastError: 'Flagged for manual operator review before retry.',
+        hasConflict: false,
+        history: withHistory(item, 'Conflict set aside for manual review', now),
       };
     }
     return {
@@ -89,6 +110,7 @@ export function resolveSyncConflict(
       status: 'synced_simulated',
       updatedAt: now,
       lastError: null,
+      history: withHistory(item, `Conflict resolved: ${strategy.replace(/_/g, ' ')} (simulated)`, now),
     };
   });
 }
