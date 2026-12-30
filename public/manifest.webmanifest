@@ -1,0 +1,10 @@
+{
+  "name": "AapdaSetu — Community Flood Preparedness Prototype",
+  "short_name": "AapdaSetu",
+  "description": "Local-first flood preparedness, incident review, and sensor simulator prototype (SIH PS 26223). Not an official alert service.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f8",
+  "theme_color": "#0f3d4c",
+  "icons": []
+}
